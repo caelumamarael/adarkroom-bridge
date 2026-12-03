@@ -34,6 +34,11 @@
   var SNAPSHOT_ID = 'adr-panel-snapshot';
   var LOG_ID = 'adr-panel-log';
   var STATUS_ID = 'adr-panel-status';
+  var SLICE_ID = 'adr-panel-slice';
+  var SLICE_INFO_ID = 'adr-panel-slice-info';
+  var SLICE_OFFSET_ID = 'adr-panel-slice-offset';
+  var SLICE_LEN = 1200;
+  var OFFSET_KEY = 'adrPanelBackupOffset';
   var LOG_LINES = 15;
   var LOG_REFRESH_MS = 2000;
   var WAIT_FOR_BRIDGE_MS = 30000;
@@ -77,6 +82,53 @@
   function refresh() {
     refreshLog();
     refreshStatus();
+  }
+
+  // --- Backup slice viewer (read-only). ---
+  // The export code is captured ONCE and cached, so every slice in a
+  // session comes from the same string even while the village keeps
+  // producing. "Start" recaptures a fresh code and resets the offset.
+  // The offset is kept in localStorage so a page reload resumes place.
+  var backupCode = null;
+
+  function backupOffset() {
+    var n = parseInt(window.localStorage.getItem(OFFSET_KEY) || '0', 10);
+    return isNaN(n) || n < 0 ? 0 : n;
+  }
+
+  function setBackupOffset(n) {
+    window.localStorage.setItem(OFFSET_KEY, String(n));
+  }
+
+  function getBackupCode() {
+    if (backupCode === null) {
+      backupCode = window.ADR.exportSave();
+    }
+    return backupCode;
+  }
+
+  function showSlice() {
+    var box = document.getElementById(SLICE_ID);
+    var info = document.getElementById(SLICE_INFO_ID);
+    if (!box || !info) return;
+    var code = getBackupCode();
+    if (typeof code !== 'string' || !code.length) {
+      info.textContent = 'Backup slice: export unavailable.';
+      box.textContent = '(no export code)';
+      return;
+    }
+    var start = backupOffset();
+    if (start >= code.length) {
+      info.textContent = 'Backup slice: offset ' + start +
+        ' is past the end of the code (' + code.length + ' characters).';
+      box.textContent = '(end of code)';
+      return;
+    }
+    var slice = code.substr(start, SLICE_LEN);
+    info.textContent = 'Backup slice: characters ' + (start + 1) + '-' +
+      (start + slice.length) + ' of ' + code.length +
+      ' (offset ' + start + ', slice length ' + slice.length + ')';
+    box.textContent = slice;
   }
 
   function showSnapshot() {
@@ -172,6 +224,76 @@
       'padding:6px', 'margin:0', 'min-height:40px'
     ].join(';');
     panel.appendChild(log);
+
+    // --- Backup slice viewer: renders the export save code as page
+    // text, one slice at a time, so it can be read back exactly.
+    // Read-only: it never changes game state. ---
+    var sliceLabel = el('div', null, 'Backup (export save code, in slices):');
+    sliceLabel.style.cssText = 'font-weight:bold;margin:10px 0 2px 0;';
+    panel.appendChild(sliceLabel);
+
+    var sliceInfo = el('div', SLICE_INFO_ID, 'Backup slice: none shown yet.');
+    sliceInfo.style.cssText = 'margin-bottom:2px;';
+    panel.appendChild(sliceInfo);
+
+    var sliceBox = el('pre', SLICE_ID, '(press "ADR Backup Start")');
+    sliceBox.style.cssText = [
+      'white-space:pre-wrap', 'word-wrap:break-word',
+      'background:#f4f4f4', 'border:1px solid #cccccc',
+      'padding:6px', 'margin:0 0 8px 0', 'min-height:40px'
+    ].join(';');
+    panel.appendChild(sliceBox);
+
+    var backupRow = el('div');
+    backupRow.style.cssText = 'margin-bottom:8px;';
+
+    function addBackupButton(label, handler) {
+      var b = el('button', null, label);
+      b.type = 'button';
+      b.style.cssText = [
+        'margin:0 6px 6px 0', 'padding:8px 10px', 'cursor:pointer',
+        'font-family:monospace', 'font-size:13px',
+        'background:#eeeeee', 'color:#111111',
+        'border:1px solid #555555', 'border-radius:4px'
+      ].join(';');
+      b.addEventListener('click', function () {
+        try { handler(); } catch (e) {
+          sliceBox.textContent = 'Backup action failed: ' +
+            (e && e.message ? e.message : e);
+        }
+        refresh();
+      });
+      backupRow.appendChild(b);
+    }
+
+    addBackupButton('ADR Backup Start', function () {
+      backupCode = null; // recapture a fresh code
+      setBackupOffset(0);
+      showSlice();
+    });
+    addBackupButton('ADR Backup Next Slice', function () {
+      setBackupOffset(backupOffset() + SLICE_LEN);
+      showSlice();
+    });
+
+    var offsetInput = el('input', SLICE_OFFSET_ID);
+    offsetInput.type = 'text';
+    offsetInput.size = 8;
+    offsetInput.placeholder = 'offset';
+    offsetInput.style.cssText = [
+      'margin:0 6px 6px 0', 'padding:8px', 'font-family:monospace',
+      'font-size:13px', 'border:1px solid #555555', 'border-radius:4px'
+    ].join(';');
+    backupRow.appendChild(offsetInput);
+
+    addBackupButton('ADR Backup Go To Offset', function () {
+      var n = parseInt(offsetInput.value, 10);
+      if (!isNaN(n) && n >= 0) {
+        setBackupOffset(n);
+        showSlice();
+      }
+    });
+    panel.appendChild(backupRow);
 
     document.body.appendChild(panel);
 
